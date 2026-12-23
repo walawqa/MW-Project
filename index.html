@@ -19,8 +19,7 @@
   <meta name="format-detection" content="telephone=no" />
 
   <!-- Theme color: iOS Safari pasek -->
-  <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
-  <meta name="theme-color" content="#253D5B" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#161D3A" />
 
   <!-- ===== Apple Touch Icons ===== -->
   <link rel="apple-touch-icon" href="icons/icon-180.png" />
@@ -37,9 +36,15 @@
   <!-- iPhone SE 3rd gen (375×667) -->
   <link rel="apple-touch-startup-image" media="screen and (device-width:375px) and (device-height:667px) and (-webkit-device-pixel-ratio:2)" href="icons/splash-750x1334.png" />
 
-  <link rel="stylesheet" href="styles.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+
+  <!-- Motyw ustawiamy przed pokazaniem strony, żeby tryb nocny nie mrugał na biało -->
+  <script>
+    try { if (localStorage.getItem('mw-theme') === 'dark') document.documentElement.setAttribute('data-theme', 'dark'); } catch (e) {}
+  </script>
 </head>
 <body>
 
@@ -49,6 +54,8 @@
     <span class="intro-letter" id="intro-m">M</span>
     <span class="intro-letter" id="intro-w">W</span>
   </div>
+  <!-- Rok pokazuje się tylko od 1 grudnia do 10 stycznia -->
+  <div class="intro-year" id="intro-year" aria-hidden="true"></div>
 </div>
 
 <!-- ===== AUTH SCREEN ===== -->
@@ -58,8 +65,8 @@
     <div class="auth-logo">
       <div class="logo-icon">
         <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
-          <rect width="40" height="40" rx="10" fill="#6B7C5C"/>
-          <text x="50%" y="55%" dominant-baseline="middle" text-anchor="middle" fill="#F5F0E8" font-family="Playfair Display" font-size="16" font-weight="700">MW</text>
+          <rect width="40" height="40" rx="10" fill="#B4415F"/>
+          <text x="50%" y="55%" dominant-baseline="middle" text-anchor="middle" fill="#FFFFFF" font-family="Nunito" font-size="16" font-weight="900">MW</text>
         </svg>
       </div>
       <span class="logo-text">MW Project</span>
@@ -121,12 +128,10 @@
 <!-- ===== MAIN APP ===== -->
 <div id="app" class="hidden">
 
-  <!-- Sidebar overlay (mobile) -->
-  <div id="sidebar-overlay"></div>
-
   <!-- Sidebar -->
   <aside id="sidebar">
     <div class="sidebar-logo">
+      <span class="sidebar-brand">MW Project</span>
       <button id="sidebar-toggle" title="Zwiń/rozwiń">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="15,18 9,12 15,6"/>
@@ -137,7 +142,7 @@
     <nav class="sidebar-nav">
       <a href="#" class="nav-item active" data-view="dashboard">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-        <span class="nav-label">Dashboard</span>
+        <span class="nav-label">Pulpit</span>
       </a>
       <a href="#" class="nav-item" data-view="projects">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
@@ -187,9 +192,7 @@
         </svg>
       </button>
     </div>
-    <!-- Hidden logout btn kept for JS compatibility -->
-    <button id="logout-btn" style="display:none"></button>
-  </aside>
+    </aside>
 
   <!-- Main Content -->
   <main id="main-content">
@@ -198,9 +201,6 @@
     <div id="view-dashboard" class="view">
       <div class="view-header">
         <div style="display:flex;align-items:center;gap:.6rem;">
-          <button id="mobile-sidebar-toggle" title="Menu">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-          </button>
           <div>
             <h1 id="dashboard-greeting">Dzień dobry!</h1>
             <p class="view-subtitle" id="dashboard-date"></p>
@@ -208,12 +208,18 @@
         </div>
         <div class="header-actions">
           <div class="dash-stats-inline">
-            <span class="dash-stat-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><polyline points="20 6 9 17 4 12"/></svg> <span id="qs-done">0</span> ukończonych zadań</span>
+            <span class="dash-stat-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><polyline points="20 6 9 17 4 12"/></svg> <span id="qs-done">0</span> ukończonych</span>
             <span class="dash-stat-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> <span id="qs-projects">0</span> projektów</span>
           </div>
           <div class="header-clock" id="header-clock"></div>
+          <button class="btn-icon" id="mobile-settings-btn" title="Ustawienia" aria-label="Ustawienia">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="3" fill="var(--surface)"/><circle cx="15" cy="17" r="3" fill="var(--surface)"/></svg>
+          </button>
         </div>
       </div>
+
+      <!-- PASEK ROKU -->
+      <section id="year-strip" class="year-strip" aria-label="Zadania w najbliższych 12 miesiącach"></section>
 
       <div class="dash-new-layout">
 
@@ -345,34 +351,34 @@
           <h1>Skrzynka odbiorcza</h1>
           <span id="inbox-count-badge" class="badge hidden">0</span>
         </div>
-        <button class="btn-secondary" id="inbox-mark-all-read-btn" style="font-size:.75rem;">Oznacz wszystkie jako przeczytane</button>
+        <button class="btn-secondary small" id="inbox-mark-all-read-btn" >Oznacz jako przeczytane</button>
       </div>
       <div id="inbox-list" style="padding:.75rem 1.25rem;max-width:720px;"></div>
     </div>
 
     <!-- PROJECT VIEW -->
     <div id="view-project" class="view hidden">
-      <div class="view-header" style="flex-direction:column;align-items:flex-start;gap:0;padding:0;border-bottom:none;">
+      <div class="view-header">
 
         <!-- Górny pasek: cofnij + nazwa + status + akcje -->
-        <div style="display:flex;align-items:center;gap:.6rem;padding:.6rem 1.25rem .5rem;width:100%;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+        <div class="project-header-top">
           <div class="project-header-left">
-            <button class="btn-back" id="back-to-projects">← Projekty</button>
+            <button class="btn-back" id="back-to-projects" aria-label="Wróć do projektów"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="13" height="13"><polyline points="15,18 9,12 15,6"/></svg><span>Projekty</span></button>
             <h1 id="project-title-header">Projekt</h1>
             <span class="project-status-badge" id="project-status-badge"></span>
           </div>
-          <div class="header-actions" style="margin-left:auto;">
-            <button class="btn-secondary" id="project-members-btn">Członkowie</button>
-            <button class="btn-secondary" id="project-edit-btn">Edytuj</button>
+          <div class="header-actions">
+            <button class="btn-secondary small" id="project-members-btn">Członkowie</button>
+            <button class="btn-secondary small" id="project-edit-btn">Edytuj</button>
 
           </div>
         </div>
 
-        <!-- Zakładki: Kanban · Lista · Kalendarz · Gantt -->
-        <div style="display:flex;align-items:center;padding:0 1.25rem;width:100%;border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:none;">
+        <!-- Zakładki: Tablica · Lista · Kalendarz · Gantt -->
+        <div class="project-header-tabs">
           <button class="proj-tab active" id="project-view-kanban-btn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><rect x="3" y="3" width="5" height="18"/><rect x="10" y="3" width="5" height="12"/><rect x="17" y="3" width="5" height="15"/></svg>
-            Board
+            Tablica
           </button>
           <button class="proj-tab" id="project-view-list-btn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
@@ -404,6 +410,7 @@
         <input type="text" id="proj-search" class="proj-filter-search" placeholder="Szukaj zadań..." />
         <select id="proj-filter-priority" class="select-input small">
           <option value="all">Wszystkie priorytety</option>
+          <option value="critical">Krytyczny</option>
           <option value="high">Wysoki</option>
           <option value="medium">Średni</option>
           <option value="low">Niski</option>
@@ -433,9 +440,10 @@
               <label class="mobile-filter-label">Priorytet</label>
               <div class="mobile-filter-chips" id="mf-priority-chips">
                 <button class="mf-chip active" data-val="all">Wszystkie</button>
-                <button class="mf-chip" data-val="high"><span style="width:8px;height:8px;border-radius:50%;background:#EF4444;display:inline-block;margin-right:5px;vertical-align:middle;"></span>Wysoki</button>
-                <button class="mf-chip" data-val="medium"><span style="width:8px;height:8px;border-radius:50%;background:#F59E0B;display:inline-block;margin-right:5px;vertical-align:middle;"></span>Średni</button>
-                <button class="mf-chip" data-val="low"><span style="width:8px;height:8px;border-radius:50%;background:#10B981;display:inline-block;margin-right:5px;vertical-align:middle;"></span>Niski</button>
+                <button class="mf-chip" data-val="critical"><span style="width:8px;height:8px;border-radius:50%;background:#8C1D40;display:inline-block;margin-right:5px;vertical-align:middle;"></span>Krytyczny</button>
+                <button class="mf-chip" data-val="high"><span style="width:8px;height:8px;border-radius:50%;background:#D9453D;display:inline-block;margin-right:5px;vertical-align:middle;"></span>Wysoki</button>
+                <button class="mf-chip" data-val="medium"><span style="width:8px;height:8px;border-radius:50%;background:#D9962B;display:inline-block;margin-right:5px;vertical-align:middle;"></span>Średni</button>
+                <button class="mf-chip" data-val="low"><span style="width:8px;height:8px;border-radius:50%;background:#2F8F6B;display:inline-block;margin-right:5px;vertical-align:middle;"></span>Niski</button>
               </div>
             </div>
             <div class="mobile-filter-group">
@@ -453,11 +461,6 @@
           </div>
           <button class="mobile-filter-apply" id="mobile-filter-apply">Zastosuj filtry</button>
         </div>
-      </div>
-
-      <!-- Project Dashboard -->
-      <div id="project-dashboard" class="project-dashboard">
-        <div class="proj-stat-cards" id="proj-stat-cards"></div>
       </div>
 
       <!-- Kanban Board -->
@@ -509,6 +512,7 @@
             </select>
             <select id="gantt-filter-priority" class="gantt-select">
               <option value="all">Wszystkie priorytety</option>
+              <option value="critical">Krytyczny</option>
               <option value="high">Wysoki</option>
               <option value="medium">Średni</option>
               <option value="low">Niski</option>
@@ -702,7 +706,7 @@
   <nav id="bottom-tab-bar">
     <button class="tab-btn active" data-view="dashboard">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-      <span>Dashboard</span>
+      <span>Pulpit</span>
     </button>
     <button class="tab-btn" data-view="projects">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
@@ -785,7 +789,13 @@
             <div class="comment-input-wrap">
               <div id="comment-input" class="comment-input" contenteditable="true" data-placeholder="Dodaj komentarz... (@użytkownik aby oznaczyć)"></div>
               <div id="mention-dropdown" class="mention-dropdown hidden"></div>
-              <button class="btn-primary small" id="submit-comment-btn">Wyślij</button>
+              <div id="comment-image-previews" class="comment-image-previews hidden"></div>
+              <div class="comment-actions">
+                <label class="btn-secondary small comment-image-label">Dodaj obrazek
+                  <input type="file" id="comment-image-input" accept="image/*" multiple style="display:none" />
+                </label>
+                <button class="btn-primary small" id="submit-comment-btn">Wyślij</button>
+              </div>
             </div>
           </div>
         </div>
@@ -805,7 +815,7 @@
       <div class="task-sidebar">
         <!-- Column -->
         <div class="task-meta-item">
-          <label>Kolumna</label>
+          <label>Sekcja</label>
           <select id="task-status-select" class="select-input"></select>
         </div>
         <!-- Task Status -->
@@ -823,14 +833,20 @@
             <option value="low">Niski</option>
             <option value="medium">Średni</option>
             <option value="high">Wysoki</option>
+            <option value="critical">Krytyczny</option>
           </select>
         </div>
         <!-- Assignee -->
         <div class="task-meta-item">
           <label>Przypisany</label>
           <select id="task-assignee-select" class="select-input">
-            <option value="">— Nieprzypisany —</option>
+            <option value="">Nieprzypisany</option>
           </select>
+        </div>
+        <!-- Start (na osi czasu zadanie z początkiem i terminem to pasek) -->
+        <div class="task-meta-item">
+          <label>Początek</label>
+          <input type="date" id="task-start-date" class="select-input" />
         </div>
         <!-- Due Date -->
         <div class="task-meta-item">
@@ -921,10 +937,10 @@
         <label>Kolor</label>
         <div class="color-btn-wrap" id="proj-color-picker">
           <button type="button" class="color-pick-btn" id="proj-color-btn" title="Wybierz kolor">
-            <span class="color-pick-swatch" id="proj-color-swatch" style="background:#6B7C5C"></span>
-            <span class="color-pick-label" id="proj-color-label">#6B7C5C</span>
+            <span class="color-pick-swatch" id="proj-color-swatch" style="background:#B4415F"></span>
+            <span class="color-pick-label" id="proj-color-label">#B4415F</span>
           </button>
-          <input type="color" id="proj-color-input" value="#6B7C5C" style="position:absolute;opacity:0;pointer-events:none;width:0;height:0;" />
+          <input type="color" id="proj-color-input" value="#B4415F" style="position:absolute;opacity:0;pointer-events:none;width:0;height:0;" />
         </div>
       </div>
       <div class="modal-footer">
@@ -940,22 +956,22 @@
   <div class="modal-overlay"></div>
   <div class="modal-panel small-panel">
     <div class="modal-header">
-      <h2 id="column-modal-title">Nowa kolumna</h2>
+      <h2 id="column-modal-title">Nowa sekcja</h2>
       <button class="btn-icon modal-close" id="close-column-modal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     </div>
     <div class="modal-body">
       <div class="form-group">
-        <label>Nazwa kolumny</label>
+        <label>Nazwa sekcji</label>
         <input type="text" id="column-name-input" placeholder="np. W toku, Gotowe..." />
       </div>
       <div class="form-group">
-        <label>Kolor nagłówka</label>
+        <label>Kolor</label>
         <div class="color-btn-wrap" id="col-color-picker">
           <button type="button" class="color-pick-btn" id="col-color-btn" title="Wybierz kolor">
-            <span class="color-pick-swatch" id="col-color-swatch" style="background:#6B7C5C"></span>
-            <span class="color-pick-label" id="col-color-label">#6B7C5C</span>
+            <span class="color-pick-swatch" id="col-color-swatch" style="background:#B4415F"></span>
+            <span class="color-pick-label" id="col-color-label">#B4415F</span>
           </button>
-          <input type="color" id="col-color-input" value="#6B7C5C" style="position:absolute;opacity:0;pointer-events:none;width:0;height:0;" />
+          <input type="color" id="col-color-input" value="#B4415F" style="position:absolute;opacity:0;pointer-events:none;width:0;height:0;" />
         </div>
       </div>
       <div class="modal-footer">
@@ -1041,7 +1057,7 @@
 
       <!-- User summary -->
       <div class="settings-user-header">
-        <div class="user-avatar settings-avatar" id="settings-user-avatar" style="position:relative;cursor:pointer;" title="Zmień zdjęcie profilowe" id="settings-avatar-wrap">
+        <div class="user-avatar settings-avatar" id="settings-user-avatar" style="position:relative;cursor:pointer;" title="Zmień zdjęcie profilowe">
           <img id="settings-avatar-img" src="" alt="" style="display:none;width:100%;height:100%;object-fit:cover;border-radius:50%;" />
           <span id="settings-avatar-initials">U</span>
           <div class="settings-avatar-overlay">
@@ -1153,7 +1169,7 @@
   </div>
 </div>
 
-<script data-cfasync="false" src="/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js"></script><script type="module" src="firebase.js"></script>
+<script type="module" src="firebase.js"></script>
 <script type="module" src="app.js"></script>
 <script>
   // ===== THEME TOGGLE =====
@@ -1170,7 +1186,6 @@
         if (theme === 'dark') {
           html.setAttribute('data-theme', 'dark');
           btn.classList.add('active');
-          document.querySelector('meta[name="theme-color"][media*="dark"]')?.setAttribute('content','#1C1C1E');
         } else {
           html.removeAttribute('data-theme');
           btn.classList.remove('active');
@@ -1186,7 +1201,7 @@
         if (tc) {
           const t = document.createElement('div');
           t.className = 'toast saved-toast';
-          t.textContent = '✓ Zapisano';
+          t.textContent = 'Zapisano';
           tc.appendChild(t);
           setTimeout(() => t.remove(), 2200);
         }
@@ -1224,9 +1239,7 @@
     document.addEventListener('DOMContentLoaded', function() {
       const sidebar = document.getElementById('sidebar');
       const appEl = document.getElementById('app');
-      const overlay = document.getElementById('sidebar-overlay');
       const desktopToggle = document.getElementById('sidebar-toggle');
-      const mobileToggle = document.getElementById('mobile-sidebar-toggle');
 
       const savedCollapsed = localStorage.getItem('mw-sidebar-collapsed') === 'true';
       if (!isMobile() && savedCollapsed) {
@@ -1244,40 +1257,8 @@
         });
       }
 
-      function openMobileSidebar() {
-        sidebar.classList.add('mobile-open');
-        overlay.style.display = 'block';
-        requestAnimationFrame(() => {
-          overlay.style.opacity = '1';
-          overlay.style.pointerEvents = 'auto';
-        });
-        document.body.style.overflow = 'hidden';
-      }
-      function closeMobileSidebar() {
-        sidebar.classList.remove('mobile-open');
-        overlay.style.opacity = '0';
-        overlay.style.pointerEvents = 'none';
-        setTimeout(() => { if (!sidebar.classList.contains('mobile-open')) overlay.style.display = 'none'; }, 250);
-        document.body.style.overflow = '';
-      }
-
-      if (mobileToggle) {
-        mobileToggle.addEventListener('click', function() {
-          sidebar.classList.contains('mobile-open') ? closeMobileSidebar() : openMobileSidebar();
-        });
-      }
-      overlay.addEventListener('click', closeMobileSidebar);
-
-      sidebar.querySelectorAll('.nav-item, .sidebar-project-item').forEach(item => {
-        item.addEventListener('click', function() { if (isMobile()) closeMobileSidebar(); });
-      });
-
       window.addEventListener('resize', function() {
         if (!isMobile()) {
-          sidebar.classList.remove('mobile-open');
-          overlay.style.display = 'none';
-          overlay.style.opacity = '0';
-          document.body.style.overflow = '';
           const isCollapsed = localStorage.getItem('mw-sidebar-collapsed') === 'true';
           sidebar.classList.toggle('collapsed', isCollapsed);
           appEl.classList.toggle('sidebar-collapsed', isCollapsed);
@@ -1352,40 +1333,13 @@
       }, { passive: true });
     })();
 
-    // ── 6. Prevent double-tap zoom on interactive elements ───────────
-    var lastTouchEnd = 0;
-    document.addEventListener('touchend', function(e) {
-      var now = Date.now();
-      if (now - lastTouchEnd < 300) {
-        var t = e.target;
-        if (t.tagName === 'BUTTON' || t.tagName === 'A' ||
-            t.closest && (t.closest('button') || t.closest('a') ||
-            t.closest('.tab-btn') || t.closest('.task-card') ||
-            t.closest('.project-card') || t.closest('.nav-item'))) {
-          e.preventDefault();
-        }
-      }
-      lastTouchEnd = now;
-    }, { passive: false });
-
-    // ── 7. DOM ready: tabs + service worker ──────────────────────────
+    // ── 6. DOM ready: tabs + service worker ──────────────────────────
     document.addEventListener('DOMContentLoaded', function() {
-      var tabBtns = document.querySelectorAll('#bottom-tab-bar .tab-btn');
-      tabBtns.forEach(function(btn) {
+      document.querySelectorAll('#bottom-tab-bar .tab-btn').forEach(function(btn) {
         btn.addEventListener('click', function() {
           var view = this.dataset.view;
           var navItem = document.querySelector('.nav-item[data-view="' + view + '"]');
           if (navItem) navItem.click();
-          tabBtns.forEach(function(b) { b.classList.remove('active'); });
-          this.classList.add('active');
-        });
-      });
-      document.querySelectorAll('.nav-item[data-view]').forEach(function(item) {
-        item.addEventListener('click', function() {
-          var view = this.dataset.view;
-          tabBtns.forEach(function(b) {
-            b.classList.toggle('active', b.dataset.view === view);
-          });
         });
       });
       if ('serviceWorker' in navigator) {
@@ -1433,7 +1387,7 @@
       <div class="personal-task-meta">
         <label class="personal-task-label">Projekt <span style="color:var(--danger,#E74C3C)">*</span></label>
         <select id="personal-task-project" class="select-input">
-          <option value="">— Wybierz projekt —</option>
+          <option value="">Wybierz projekt</option>
         </select>
       </div>
       <div class="personal-task-meta">
