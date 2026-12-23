@@ -8,7 +8,10 @@
 //   RECURRENCE HELPERS  zadania cykliczne
 //   AUTH / NAVIGATION   logowanie i przełączanie widoków
 //   PROJECTS / TASKS    zapis i odczyt z bazy
-//   DASHBOARD           pulpit, pasek roku, mini kalendarz
+//   QUICK ADD           „jutro pilne” zamienia na termin i priorytet
+//   GLOBAL SEARCH       szukanie w całej aplikacji (Ctrl+K)
+//   DASHBOARD           lista „Moje zadania”, pasek roku
+//   TASK PANEL          panel zadania po prawej stronie
 //   PROJECT VIEW        tablica, lista, kalendarz, oś czasu, czat
 //   TASK MODAL          okno zadania, komentarze, załączniki
 //   STATISTICS / NOTES / INBOX / MEMBERS / PROFILE
@@ -44,11 +47,10 @@ let tasks = {};
 let notes = {};
 let projectListeners = {};
 let taskListeners = {};
-const DEFAULT_COLOR = '#B4415F';
+const DEFAULT_COLOR = '#3F7FE0';
 let selectedProjColor = DEFAULT_COLOR;
 let selectedColColor = DEFAULT_COLOR;
 let editingProjectId = null;
-let miniCalDate = new Date();
 let fullCalDate = new Date();
 let projCalDate = new Date();
 let confirmCallback = null;
@@ -61,7 +63,6 @@ let inboxUnsubscribe = null;
 let chatUnsubscribe = null;
 let chatProjectId = null;
 let notesUnsubscribe = null;
-let clockTimer = null;
 let quickAddColId = null;
 
 // ============================================================
@@ -71,10 +72,10 @@ const LIST_COLUMNS_DEFAULT = [
   { id: 'checkbox',  label: '',        width: 52,  visible: true,  resizable: false },
   { id: 'title',     label: 'Nazwa zadania',width: 200,visible: true,  resizable: false, flex: true },
   { id: 'desc',      label: 'Opis',         width: 250, visible: false },
-  { id: 'assignee',  label: 'Osoba',        width: 190, visible: true,  resizable: false },
-  { id: 'status',    label: 'Sekcja',      width: 120, visible: true,  resizable: false },
-  { id: 'due',       label: 'Termin',       width: 100,  visible: true,  resizable: false },
-  { id: 'priority',  label: 'Priorytet',    width: 105,  visible: true,  resizable: false },
+  { id: 'assignee',  label: 'Osoba',        width: 160, visible: true,  resizable: false },
+  { id: 'status',    label: 'Sekcja',      width: 110, visible: true,  resizable: false },
+  { id: 'due',       label: 'Termin',       width: 90,  visible: true,  resizable: false },
+  { id: 'priority',  label: 'Priorytet',    width: 100,  visible: true,  resizable: false },
   { id: 'created',   label: 'Utworzono',    width: 95, visible: false },
 ];
 // projectColumnConfigs: { [projectId]: [...columns] } — per project per user
@@ -257,7 +258,7 @@ function getInitials(name) {
   return name.trim().split(/\s+/).map(w => w[0] || '').join('').toUpperCase().slice(0, 2) || 'U';
 }
 
-const AVATAR_COLORS = ['#5B6B9E', '#B4415F', '#2F7F79', '#9A6A1F', '#7A4E9C', '#3B7A57', '#A8502F', '#3F6FA8'];
+const AVATAR_COLORS = ['#5B6B9E', '#3F7FE0', '#2F7F79', '#9A6A1F', '#7A4E9C', '#3B7A57', '#A8502F', '#3F6FA8'];
 function avatarColor(name) {
   let h = 0;
   for (let i = 0; i < (name || '').length; i++) h = name.charCodeAt(i) + ((h << 5) - h);
@@ -476,6 +477,8 @@ function closeModal(id) {
   $(id).classList.add('hidden');
   if (id === 'task-modal') {
     flushTaskSave();
+    autoPickTask = false;
+    markSelectedTask();
     if (new URLSearchParams(location.search).get('task')) history.replaceState(null, '', location.origin + location.pathname);
   }
   if (id === 'confirm-modal') confirmCallback = null;
@@ -550,7 +553,6 @@ async function register() {
       name, email, createdAt: serverTimestamp()
     });
     updateUserUI();
-    startClock();
     showToast('Konto utworzone!', 'success');
   } catch (e) {
     showToast(authErrorText(e), 'error');
@@ -605,7 +607,9 @@ function stopAllListeners() {
   projectListeners = {}; taskListeners = {};
   projects = {}; tasks = {}; notes = {}; inboxItems = {};
   collapsedSections = {}; projectColumnConfigs = {};
-  clearInterval(clockTimer);
+  searchMeetings = []; searchPNotes = [];
+  $('global-search-input').value = '';
+  $('quick-add-project').innerHTML = '';
 }
 
 async function logout() {
@@ -619,6 +623,7 @@ async function logout() {
 // ============================================================
 function navigateTo(view, extraData) {
   flushAllSaves();
+  if (isTaskOpen()) closeModal('task-modal');
   document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
 
@@ -638,7 +643,8 @@ function navigateTo(view, extraData) {
 
   // W projekcie podświetlamy zakładkę „Projekty"
   const navKey = view === 'project' ? 'projects' : view;
-  if (view !== 'project') document.querySelector(`.nav-item[data-view="${view}"]`)?.classList.add('active');
+  if (view === 'dashboard') { markDashTab(); autoPickTask = true; }
+  else if (view !== 'project') document.querySelector(`.nav-item[data-view="${view}"]`)?.classList.add('active');
   document.querySelectorAll('#bottom-tab-bar .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.view === navKey));
   if (mc) mc.scrollTop = 0;
 
@@ -649,32 +655,6 @@ function navigateTo(view, extraData) {
   if (view === 'notes') renderNotes();
   if (view === 'inbox') renderInbox();
   if (view === 'project' && extraData) openProject(extraData);
-}
-
-// ============================================================
-// CLOCK & DATE
-// ============================================================
-function startClock() {
-  clearInterval(clockTimer);
-  function tick() {
-    const now = new Date();
-    const clockEl = $('header-clock');
-    if (clockEl) {
-      clockEl.textContent = now.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
-    }
-    const dateEl = $('dashboard-date');
-    if (dateEl) {
-      dateEl.textContent = now.toLocaleDateString('pl-PL', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-    }
-    const greet = $('dashboard-greeting');
-    if (greet) {
-      const h = now.getHours();
-      const name = currentUser?.displayName?.split(' ')[0] || '';
-      greet.textContent = (h >= 5 && h < 18 ? 'Dzień dobry' : 'Dobry wieczór') + (name ? `, ${name}!` : '!');
-    }
-  }
-  tick();
-  clockTimer = setInterval(tick, 1000);
 }
 
 // ============================================================
@@ -695,7 +675,7 @@ function updateUserUI() {
   const name = currentUser.displayName || 'Użytkownik';
   $('user-name-sidebar').textContent = name;
   $('user-email-sidebar').textContent = currentUser.email || '';
-  ['user-avatar-sidebar', 'comment-avatar', 'dash-user-avatar', 'chat-input-avatar'].forEach(id => paintAvatar($(id), name, currentUser.photoURL));
+  ['user-avatar-sidebar', 'comment-avatar', 'chat-input-avatar'].forEach(id => paintAvatar($(id), name, currentUser.photoURL));
 }
 
 // ============================================================
@@ -710,6 +690,8 @@ function queueRefresh() {
 function refreshCurrentView() {
   if (!currentUser) return;
   const visible = name => !$(`view-${name}`).classList.contains('hidden');
+  syncOpenTask();
+  updateNavCounts();
   renderSidebarProjects();
   if (visible('dashboard'))  refreshDashboard();
   if (visible('projects'))   renderProjectsView(showingArchived);
@@ -812,7 +794,7 @@ async function createProject(name, desc, deadline, color) {
     memberIds: [currentUser.uid],
     members: [{ uid: currentUser.uid, name: currentUser.displayName || 'Użytkownik', email: currentUser.email, role: 'owner' }],
     columns: [
-      { id: generateId(), name: 'Do zrobienia', color: '#B4415F', order: 0 },
+      { id: generateId(), name: 'Do zrobienia', color: '#3F7FE0', order: 0 },
       { id: generateId(), name: 'W toku', color: '#D9962B', order: 1 },
       { id: generateId(), name: 'Gotowe', color: '#2F8F6B', order: 2 }
     ],
@@ -869,7 +851,7 @@ async function restoreProject(projectId) {
 // ============================================================
 // TASKS - FIRESTORE
 // ============================================================
-async function createTask(projectId, columnId, title) {
+async function createTask(projectId, columnId, title, extra = {}) {
   const autoAssign = localStorage.getItem('mw_auto_assign') === 'true';
   const assigneeId   = autoAssign ? (currentUser?.uid || null) : null;
   const assigneeName = autoAssign ? (currentUser?.displayName || null) : null;
@@ -882,7 +864,8 @@ async function createTask(projectId, columnId, title) {
     history: [{ action: 'Zadanie utworzone', by: currentUser.displayName || 'Użytkownik', at: new Date().toISOString() }],
     createdAt: serverTimestamp(),
     createdBy: currentUser.uid,
-    createdByName: currentUser.displayName || 'Użytkownik'
+    createdByName: currentUser.displayName || 'Użytkownik',
+    ...extra
   });
   return taskRef.id;
 }
@@ -959,6 +942,11 @@ function getSortedSidebarProjects() {
   return [...inOrder, ...remainder];
 }
 
+function projectProgress(id) {
+  const all = Object.values(tasks[id] || {});
+  return all.length ? Math.round(all.filter(isTaskDone).length / all.length * 100) : 0;
+}
+
 function renderSidebarProjects() {
   const list = $('sidebar-project-list');
   const sorted = getSortedSidebarProjects();
@@ -970,6 +958,7 @@ function renderSidebarProjects() {
       </span>
       <div class="proj-color-dot" style="background:${safeColor(p.color)}"></div>
       <span class="sidebar-proj-name">${escHtml(p.name)}</span>
+      <span class="nav-count">${projectProgress(p.id)}%</span>
     </div>
   `).join('');
 
@@ -1112,17 +1101,364 @@ function renderSidebarProjects() {
 }
 
 // ============================================================
+// QUICK ADD: rozpoznawanie terminu, priorytetu i projektu
+// ============================================================
+// Tekst bez wielkich liter i polskich znaków. Długość się nie zmienia,
+// więc pozycje znaków pasują do oryginału.
+function foldText(str) {
+  return String(str ?? '').toLowerCase().replace(/[ąćęłńóśźż]/g, ch => 'acelnoszz'['ąćęłńóśźż'.indexOf(ch)]);
+}
+
+const QA_NUM = { jeden: 1, jedna: 1, dwa: 2, dwie: 2, trzy: 3, cztery: 4, piec: 5, szesc: 6, siedem: 7, osiem: 8, dziewiec: 9, dziesiec: 10 };
+const QA_MONTHS = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paz', 'lis', 'gru'];
+const QA_MONTH_RE = 'stycznia|lutego|marca|kwietnia|maja|czerwca|lipca|sierpnia|wrzesnia|pazdziernika|listopada|grudnia';
+const QA_MONTH_SHORT = 'sty|lut|mar|kwi|maj|cze|lip|sie|wrz|paz|lis|gru';
+const QA_DAYS = [
+  [/^niedz/, 0], [/^pon/, 1], [/^wt/, 2], [/^sr/, 3], [/^czw/, 4], [/^p(iat|t)/, 5], [/^sob/, 6],
+];
+
+function findQuickDate(text, today) {
+  const t = foldText(text);
+  const found = [];
+  const add = (m, date) => { if (date) found.push({ start: m.index, end: m.index + m[0].length, date }); };
+  const each = (re, fn) => { for (const m of t.matchAll(re)) add(m, fn(m)); };
+  const wordBefore = m => (t.slice(0, m.index).match(/([a-z]+)\s*$/) || [])[1] || '';
+  const realDate = (y, mo, d) => { const x = new Date(y, mo, d); return x.getMonth() === mo && x.getDate() === d ? x : null; };
+  // Bez roku: najbliższa taka data (15 stycznia wpisane w grudniu to przyszły rok)
+  const nearest = (mo, d, year) => {
+    if (year) return realDate(year, mo, d);
+    const x = realDate(today.getFullYear(), mo, d);
+    return x && x >= today ? x : realDate(today.getFullYear() + 1, mo, d);
+  };
+  const nextMonday = addDays(today, 7 - (today.getDay() + 6) % 7);
+  const notAWish = /^(co|za|z|ze|od|po|kazdy|kazda|kazda|kazde)$/;
+
+  each(/\b(?:(?:na|do)\s+)?(dzisiaj|dzis|pojutrze|pojutrza|jutro|jutra)\b/g, m =>
+    addDays(today, m[1].startsWith('dzis') ? 0 : m[1].startsWith('poj') ? 2 : 1));
+
+  each(/\bza\s+(?:(\d{1,3}|[a-z]+)\s+)?(dzien|dni|tydzien|tygodnie|tygodni|miesiac|miesiace|miesiecy)\b/g, m => {
+    const n = m[1] ? (/^\d/.test(m[1]) ? Number(m[1]) : QA_NUM[m[1]]) : 1;
+    if (!n) return null;
+    if (m[2].startsWith('d')) return addDays(today, n);
+    if (m[2].startsWith('t')) return addDays(today, n * 7);
+    const last = new Date(today.getFullYear(), today.getMonth() + n + 1, 0).getDate();
+    return new Date(today.getFullYear(), today.getMonth() + n, Math.min(today.getDate(), last));
+  });
+
+  each(/\b(?:(na|do|w|we)\s+)?(?:(przyszl[yae]|nastepn[yae]|najblizsz[yae]|przyszlej|przyszlego|przyszlym)\s+)?(poniedzial(?:ek|ku)|wtor(?:ek|ku)|srod[aey]|czwart(?:ek|ku)|piat(?:ek|ku)|sobot[aey]|niedziel[aei]|pon|wt|sr|czw|pt|sob|niedz)\b\.?/g, m => {
+    const isShort = m[3].length <= 3 || m[3] === 'niedz';
+    if (isShort && !m[1] && t.slice(m.index + m[0].length).trim()) return null; // „pt." w środku zdania to nie piątek
+    if (notAWish.test(wordBefore(m))) return null;                              // „raport z piątku", „co piątek"
+    const day = QA_DAYS.find(([re]) => re.test(m[3]))[1];
+    if (m[2] && !m[2].startsWith('naj')) return addDays(nextMonday, (day + 6) % 7);
+    return addDays(today, ((day - today.getDay() + 7) % 7) || 7);
+  });
+
+  each(/\b(?:(?:na|do|w)\s+)?(?:przyszlym|nastepnym|przyszly|nastepny|przyszlego)\s+(tygodniu|tydzien|tygodnia|miesiacu|miesiac|miesiaca)\b/g, m =>
+    m[1].startsWith('t') ? nextMonday : new Date(today.getFullYear(), today.getMonth() + 1, 1));
+
+  each(new RegExp(`\\b(?:do\\s+konca|na\\s+koniec|koniec|pod\\s+koniec)\\s+(tygodnia|miesiaca|roku|${QA_MONTH_RE})\\b`, 'g'), m => {
+    if (m[1] === 'tygodnia') { const dow = (today.getDay() + 6) % 7; return addDays(today, dow <= 4 ? 4 - dow : 6 - dow); }
+    if (m[1] === 'miesiaca') return new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    if (m[1] === 'roku') return new Date(today.getFullYear(), 11, 31);
+    const mo = QA_MONTHS.indexOf(m[1].slice(0, 3));
+    return new Date(today.getFullYear() + (mo < today.getMonth() ? 1 : 0), mo + 1, 0);
+  });
+
+  each(new RegExp(`\\b(?:(?:na|do)\\s+)?(\\d{1,2})\\s+(${QA_MONTH_RE}|(?:${QA_MONTH_SHORT})\\b\\.?)(?:\\s+(20\\d{2}))?(?![a-z\\d])`, 'g'), m =>
+    notAWish.test(wordBefore(m)) ? null : nearest(QA_MONTHS.indexOf(m[2].slice(0, 3)), Number(m[1]), m[3] && Number(m[3])));
+
+  each(/(?<![\d.,])(?:\b(?:na|do)\s+)?(\d{1,2})[./](\d{2})(?:[./](20\d{2}))?(?![\d%]|[.,]\d|\s*(?:zl|pln|%|kg|cm|mm|h\b|x\b))/g, m =>
+    notAWish.test(wordBefore(m)) || +m[2] < 1 || +m[2] > 12 ? null : nearest(Number(m[2]) - 1, Number(m[1]), m[3] && Number(m[3])));
+
+  if (!found.length) return null;
+  // Liczy się data stojąca najdalej w zdaniu; z nakładających się wygrywa dłuższa
+  return found.sort((a, b) => b.end - a.end || a.start - b.start)[0];
+}
+
+const QA_PRIORITY = [
+  ['critical', 'bardzo\\s+piln(?:e|y|a|ie)|krytyczn(?:e|y|a|ie)\\s+priorytet|krytyczny\\s+priorytet|priorytet\\s+krytyczny|krytyczn(?:e|y|a|ie)|asap'],
+  ['low',      'nie\\s*piln(?:e|y|a|ie)|malo\\s+piln(?:e|y|a|ie)|niski\\s+priorytet|priorytet\\s+niski'],
+  ['medium',   'sredni\\s+priorytet|priorytet\\s+sredni'],
+  ['high',     'wysoki\\s+priorytet|priorytet\\s+wysoki|piln(?:e|y|a|ie)|wazne'],
+];
+
+// Zwraca { title, dueDate, priority, projectId }; „ignore" to rzeczy wyłączone przez użytkownika krzyżykiem
+function parseQuickTask(input, { ignore = new Set(), projectList = [], today = startOfToday() } = {}) {
+  let text = String(input || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  const out = { dueDate: null, priority: null, projectId: null };
+  const cutOut = (from, to) => { text = (text.slice(0, from) + ' ' + text.slice(to)).replace(/\s+/g, ' ').trim(); };
+
+  if (!ignore.has('project')) {
+    const m = text.match(/(?:^|\s)#([\p{L}\p{N}_-]{2,})/u);
+    if (m) {
+      const key = foldText(m[1]);
+      const squash = p => foldText(p.name).replace(/[\s_-]+/g, '');
+      const hit = projectList.find(p => squash(p).startsWith(key.replace(/[_-]/g, ''))) || projectList.find(p => squash(p).includes(key.replace(/[_-]/g, '')));
+      if (hit) { out.projectId = hit.id; cutOut(m.index, m.index + m[0].length); }
+    }
+  }
+  if (!ignore.has('due')) {
+    const d = findQuickDate(text, today);
+    if (d) { out.dueDate = toDay(d.date); cutOut(d.start, d.end); }
+  }
+  // Słowa o priorytecie tylko na początku lub końcu, żeby „Odpisać na pilne maile" zostało całe
+  if (!ignore.has('priority')) {
+    for (const [priority, words] of QA_PRIORITY) {
+      const t = foldText(text);
+      const m = t.match(new RegExp(`(?:^|[\\s,;:(-]+)(?:${words})[\\s!.,)]*$`)) || t.match(new RegExp(`^(?:${words})(?:\\s*[!:,-]+\\s*|$)`));
+      if (m) { out.priority = priority; cutOut(m.index, m.index + m[0].length); break; }
+    }
+  }
+  out.title = text.replace(/^[\s,;:-]+|[\s,;:-]+$/g, '');
+  return out;
+}
+
+// Pole z podglądem na żywo; krzyżyk przy etykiecie cofa rozpoznanie
+function setupQuickInput(input, preview, { withProject = false } = {}) {
+  let ignore = new Set();
+  const read = () => parseQuickTask(input.value, {
+    ignore: withProject ? ignore : new Set([...ignore, 'project']),
+    projectList: Object.values(projects).filter(p => !p.archived)
+  });
+  const render = () => {
+    if (!input.value.trim()) ignore = new Set();
+    const p = read();
+    const due = parseDay(p.dueDate);
+    const chips = [
+      p.projectId && ['project', 'Projekt', projects[p.projectId].name],
+      due && ['due', 'Termin', `${due.toLocaleDateString('pl-PL', { weekday: 'long' })}, ${formatDate(p.dueDate)}`],
+      p.priority && ['priority', 'Priorytet', getPriorityLabel(p.priority)],
+    ].filter(Boolean);
+    preview.classList.toggle('hidden', !chips.length);
+    preview.innerHTML = chips.map(([key, label, value]) => `
+      <span class="quick-chip">${label}: <b>${escHtml(value)}</b><button type="button" data-key="${key}" title="Zostaw to w nazwie zadania" aria-label="Cofnij: ${label}">✕</button></span>`).join('');
+    preview.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { ignore.add(b.dataset.key); render(); input.focus(); }));
+  };
+  input.addEventListener('input', render);
+  return { read, reset() { input.value = ''; render(); } };
+}
+function quickExtra(p) {
+  const extra = {};
+  if (p.dueDate) extra.dueDate = p.dueDate;
+  if (p.priority) extra.priority = p.priority;
+  return extra;
+}
+
+let modalQuick = null; // okno „Nowe zadanie" w projekcie
+function setupQuickAdd() {
+  modalQuick = setupQuickInput($('add-task-confirm-title'), $('add-task-confirm-preview'));
+  const bar = setupQuickInput($('quick-add-text'), $('quick-add-preview'), { withProject: true });
+  const select = $('quick-add-project');
+  select.addEventListener('change', () => { try { localStorage.setItem('mw_quick_project', select.value); } catch (e) {} });
+
+  $('quick-add-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const raw = $('quick-add-text').value;
+    const p = bar.read();
+    if (!p.title) { if (raw.trim()) showToast('Dopisz, co jest do zrobienia', 'error'); $('quick-add-text').focus(); return; }
+    const proj = projects[p.projectId || select.value];
+    if (!proj) { showToast('Najpierw utwórz projekt', 'error'); return; }
+    const col = [...(proj.columns || [])].sort((a, b) => a.order - b.order)[0];
+    if (!col) { showToast('Ten projekt nie ma żadnej sekcji. Dodaj ją w projekcie', 'error'); return; }
+    bar.reset(); // od razu można wpisywać kolejne
+    try {
+      await createTask(proj.id, col.id, p.title, { ...quickExtra(p), assigneeId: currentUser.uid, assigneeName: currentUser.displayName || 'Użytkownik' });
+      showToast(`Dodano do „${proj.name}”${p.dueDate ? ', termin ' + formatDate(p.dueDate) : ''}`, 'success');
+    } catch (err) {
+      if (!$('quick-add-text').value) { $('quick-add-text').value = raw; $('quick-add-text').dispatchEvent(new Event('input')); }
+      showToast('Nie udało się dodać zadania', 'error');
+    }
+  });
+}
+function renderQuickProjects() {
+  const select = $('quick-add-project');
+  const list = Object.values(projects).filter(p => !p.archived).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pl'));
+  let wanted = select.value;
+  if (!wanted) { try { wanted = localStorage.getItem('mw_quick_project'); } catch (e) {} }
+  select.innerHTML = list.map(p => `<option value="${p.id}">${escHtml(p.name)}</option>`).join('') || '<option value="">Brak projektów</option>';
+  if (list.some(p => p.id === wanted)) select.value = wanted;
+}
+
+// ============================================================
+// GLOBAL SEARCH (Ctrl+K)
+// ============================================================
+const SEARCH_LIMIT = 6;
+let searchMeetings = [], searchPNotes = [];
+let searchExpanded = new Set();
+let searchLoadId = 0;
+
+function htmlToText(html) {
+  const docu = new DOMParser().parseFromString(String(html || '').replace(/</g, ' <'), 'text/html');
+  return docu.body.textContent.replace(/\s+/g, ' ').trim();
+}
+
+async function openGlobalSearch() {
+  if (!currentUser) return;
+  flushAllSaves();
+  searchExpanded = new Set();
+  openModal('search-modal');
+  $('global-search-input').select();
+  $('global-search-input').focus();
+  renderSearchResults();
+
+  // Zadania i notatki są już wczytane. Spotkania i notatki projektów dociągamy ze wszystkich projektów.
+  const loadId = ++searchLoadId, uid = currentUser.uid;
+  const load = async name => {
+    const snap = await getDocs(query(collection(db, name), where('userId', '==', uid)));
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  };
+  const [m, n] = await Promise.allSettled([load('projectMeetings'), load('projectNotes')]);
+  if (loadId !== searchLoadId || currentUser?.uid !== uid) return;
+  if (m.status === 'fulfilled') searchMeetings = m.value;
+  if (n.status === 'fulfilled') searchPNotes = n.value;
+  $('global-search-warning').classList.toggle('hidden', m.status === 'fulfilled' && n.status === 'fulfilled');
+  if (!$('search-modal').classList.contains('hidden')) renderSearchResults();
+}
+
+// Wszystkie słowa muszą wystąpić; trafienie w tytule liczy się wyżej niż w treści
+function searchScore(words, title, body) {
+  const t = foldText(title), b = foldText(body);
+  if (!words.every(w => t.includes(w) || b.includes(w))) return 0;
+  const inTitle = words.filter(w => t.includes(w)).length;
+  return 1 + inTitle * 10 + (t.startsWith(words[0]) ? 5 : 0);
+}
+function markWords(text, words) {
+  const f = foldText(text), hit = new Array(text.length).fill(false);
+  words.forEach(w => { for (let i = f.indexOf(w); i !== -1; i = f.indexOf(w, i + w.length)) hit.fill(true, i, i + w.length); });
+  let html = '', i = 0;
+  while (i < text.length) {
+    let j = i; while (j < text.length && hit[j] === hit[i]) j++;
+    const part = escHtml(text.slice(i, j));
+    html += hit[i] ? `<mark>${part}</mark>` : part;
+    i = j;
+  }
+  return html;
+}
+function searchSnippet(body, words) {
+  const f = foldText(body);
+  const at = Math.min(...words.map(w => f.indexOf(w)).filter(i => i >= 0));
+  if (!Number.isFinite(at)) return '';
+  const from = Math.max(0, at - 35);
+  return (from ? '…' : '') + markWords(body.slice(from, from + 130), words) + (body.length > from + 130 ? '…' : '');
+}
+
+function collectSearchResults(words) {
+  const find = (items, toRow) => items.map(item => {
+    const row = toRow(item);
+    return { ...row, score: searchScore(words, row.title, row.body) };
+  }).filter(r => r.score).sort((a, b) => (a.done === b.done ? 0 : a.done ? 1 : -1) || b.score - a.score || a.title.localeCompare(b.title, 'pl'));
+  const known = item => projects[item.projectId];
+  const allTasks = Object.values(tasks).flatMap(t => Object.values(t));
+
+  return [
+    { key: 'tasks', label: 'Zadania', rows: find(allTasks, t => ({
+      id: t.id, projectId: t.projectId, title: t.title || '(bez tytułu)', done: isTaskDone(t), date: t.dueDate ? formatDate(t.dueDate) : '',
+      overdue: !isTaskDone(t) && isOverdue(t.dueDate),
+      body: [t.desc, ...(t.checklist || []).map(i => i.text), ...(t.comments || []).map(k => k.text)].filter(Boolean).join(' • ')
+    })) },
+    { key: 'notes', label: 'Notatki', rows: find([...Object.values(notes), ...searchPNotes.filter(known)], n => ({
+      id: n.id, projectId: n.projectId || '', title: n.title || 'Bez tytułu', done: false,
+      body: n.projectId ? htmlToText(n.body) : (n.body || ''), date: n.updatedAt?.toDate ? n.updatedAt.toDate().toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' }) : ''
+    })) },
+    { key: 'meetings', label: 'Spotkania', rows: find(searchMeetings.filter(known), m => ({
+      id: m.id, projectId: m.projectId, title: m.title || 'Bez tytułu', done: false, date: m.date ? formatDate(m.date) : '',
+      body: [m.participants, m.description, htmlToText(m.notes)].filter(Boolean).join(' • ')
+    })) },
+  ].filter(g => g.rows.length);
+}
+
+function renderSearchResults() {
+  const box = $('global-search-results');
+  const text = $('global-search-input').value.trim();
+  const words = [...new Set(foldText(text.normalize('NFC')).split(/\s+/).filter(Boolean))];
+  if (text.length < 2) {
+    box.innerHTML = '<p class="search-hint">Wpisz co najmniej 2 litery. Polskie znaki i wielkość liter nie mają znaczenia.</p>';
+    return;
+  }
+  const groups = collectSearchResults(words);
+  if (!groups.length) {
+    box.innerHTML = `<p class="search-hint">Nic nie pasuje do „${escHtml(text)}”. Spróbuj krótszego słowa.</p>`;
+    return;
+  }
+  box.innerHTML = groups.map(g => {
+    const rows = searchExpanded.has(g.key) ? g.rows : g.rows.slice(0, SEARCH_LIMIT);
+    return `<section>
+      <h3>${g.label} <span>${g.rows.length}</span></h3>
+      ${rows.map(r => {
+        const proj = projects[r.projectId];
+        const snippet = searchSnippet(r.body, words);
+        return `<button type="button" class="search-row ${r.done ? 'done' : ''}" data-kind="${g.key}" data-id="${r.id}" data-project="${r.projectId || ''}">
+          <span class="proj-color-dot" style="background:${proj ? safeColor(proj.color) : 'var(--text-light)'}"></span>
+          <span class="search-row-main">
+            <span class="search-row-title">${markWords(r.title, words)}</span>
+            ${snippet ? `<span class="search-row-snippet">${snippet}</span>` : ''}
+            <span class="search-row-place">${proj ? escHtml(proj.name) + (proj.archived ? ' (archiwum)' : '') : g.key === 'notes' ? 'Moje notatki' : ''}</span>
+          </span>
+          <span class="search-row-date ${r.overdue ? 'overdue' : ''}">${r.date}</span>
+        </button>`;
+      }).join('')}
+      ${rows.length < g.rows.length ? `<button type="button" class="search-more" data-group="${g.key}">Pokaż wszystkie (${g.rows.length})</button>` : ''}
+    </section>`;
+  }).join('');
+  box.querySelector('.search-row')?.classList.add('selected');
+}
+
+function openSearchResult({ kind, id, project }) {
+  closeModal('search-modal');
+  // Otwarte wcześniej okno zadania nie może zasłonić wyniku
+  document.querySelectorAll('.modal:not(.hidden)').forEach(m => closeModal(m.id));
+  if (kind === 'tasks') { openTaskModal(id, project); return; }
+  if (!project) {
+    navigateTo('notes');
+    openNote(id);
+    if (isMobile()) $('note-editor').scrollIntoView({ block: 'start' });
+    return;
+  }
+  navigateTo('project', project);
+  currentPNotesTab = kind === 'meetings' ? 'meetings' : 'notes';
+  $('project-notes-btn').click();
+  // Jeśli dane projektu jeszcze się wczytują, wybrana pozycja otworzy się po ich nadejściu
+  if (kind === 'meetings') { currentMeetingId = id; renderMeetingsList(project); }
+  else { currentProjNoteId = id; renderPNotesList(project); }
+}
+
+function setupGlobalSearch() {
+  const input = $('global-search-input'), box = $('global-search-results');
+  document.querySelectorAll('.open-search-btn').forEach(b => b.addEventListener('click', openGlobalSearch));
+  input.addEventListener('input', () => { searchExpanded = new Set(); renderSearchResults(); box.scrollTop = 0; });
+  box.addEventListener('click', e => {
+    const row = e.target.closest('.search-row'), more = e.target.closest('.search-more');
+    if (row) openSearchResult(row.dataset);
+    if (more) { searchExpanded.add(more.dataset.group); renderSearchResults(); input.focus(); }
+  });
+  input.addEventListener('keydown', e => {
+    const rows = [...box.querySelectorAll('.search-row')];
+    const at = rows.findIndex(r => r.classList.contains('selected'));
+    if (e.key === 'Enter' && rows[at]) { e.preventDefault(); openSearchResult(rows[at].dataset); }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length) {
+      e.preventDefault();
+      const next = (at + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+      rows.forEach((r, i) => r.classList.toggle('selected', i === next));
+      rows[next].scrollIntoView({ block: 'nearest' });
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && currentUser) { e.preventDefault(); openGlobalSearch(); }
+  });
+}
+
+// ============================================================
 // DASHBOARD
 // ============================================================
 function renderDashboard() {
   refreshDashboard();
 }
 function refreshDashboard() {
-  renderDashboardStats();
-  renderYearStrip();
+  renderQuickProjects();
   renderDashboardTasks();
-  renderDashboardProjects();
-  renderMiniCalendar();
+  updateNavCounts();
+  pickFirstTask();
 }
 
 // Pasek roku: 12 miesięcy od bieżącego i liczba otwartych zadań w każdym
@@ -1160,13 +1496,6 @@ function renderYearStrip() {
   }));
 }
 
-function renderDashboardStats() {
-  const myTasks = getAllProjectTasks().filter(t => t.assigneeId === currentUser.uid);
-  const done = myTasks.filter(t => isTaskDone(t));
-  $('qs-done').textContent = done.length;
-  $('qs-projects').textContent = Object.values(projects).filter(p => !p.archived).length;
-}
-
 function renderDashboardTasks() {
   const allTasks = getAllProjectTasks().filter(t => t.assigneeId === currentUser.uid);
   const byDue = (a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
@@ -1186,7 +1515,9 @@ function renderDashboardTasks() {
       list.innerHTML = `<div class="empty-state"><p>${emptyMsg}</p></div>`;
       return;
     }
-    list.innerHTML = items.map(t => taskFeedItem(t)).join('');
+    list.innerHTML = listId === 'all-list' || listId === 'upcoming-list'
+      ? groupByDue(items).map(g => `<h2 class="feed-group ${g.late ? 'late' : ''}">${g.name}</h2>` + g.items.map(taskFeedItem).join('')).join('')
+      : items.map(taskFeedItem).join('');
     list.querySelectorAll('.task-feed-item').forEach(el => {
       el.addEventListener('click', () => openTaskModal(el.dataset.id, el.dataset.project));
     });
@@ -1212,94 +1543,148 @@ function renderDashboardTasks() {
     ...upcoming,
   ];
 
-  renderList('all-list',      all,      'Brak aktywnych zadań');
+  renderList('all-list',      all,      'Wszystko zrobione. Dodaj kolejne zadanie w polu „Nowe”.');
   renderList('upcoming-list', upcoming, 'Brak nadchodzących zadań');
   renderList('overdue-list',  overdue,  'Brak zaległych zadań');
   renderList('done-list',     done,     'Brak ukończonych zadań');
+  markSelectedTask();
 }
 
-function renderDashboardProjects() {
-  const grid = $('dash-projects-grid');
-  if (!grid) return;
-  const active = Object.values(projects).filter(p => !p.archived);
-  if (!active.length) {
-    grid.innerHTML = '<div class="empty-state"><p>Brak projektów</p></div>';
-    return;
-  }
-  grid.innerHTML = active.map(p => `
-    <div class="dash-proj-item" data-id="${p.id}">
-      <div class="dash-proj-icon" style="background:${safeColor(p.color)}">
-        <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" width="16" height="16"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-      </div>
-      <span class="dash-proj-name">${escHtml(p.name)}</span>
-    </div>
-  `).join('');
-  grid.querySelectorAll('.dash-proj-item').forEach(el => {
-    el.addEventListener('click', () => navigateTo('project', el.dataset.id));
-  });
+let dashTab = 'all';
+function selectDashTab(tab) {
+  dashTab = tab;
+  document.querySelectorAll('#view-dashboard .dash-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+  document.querySelectorAll('#view-dashboard .dash-tab-panel').forEach(p => p.classList.toggle('hidden', p.id !== 'dash-tab-' + tab));
+  markDashTab();
 }
-
+// „Zaległe" w menu to ta sama lista z włączonym filtrem
+function markDashTab() {
+  document.querySelectorAll('.nav-item[data-view="dashboard"]').forEach(n =>
+    n.classList.toggle('active', (n.dataset.tab === 'overdue') === (dashTab === 'overdue')));
+}
 function initDashboardTabs() {
-  const tabs = document.querySelectorAll('#view-dashboard .dash-tab');
-  tabs.forEach(tab => tab.addEventListener('click', () => {
-    tabs.forEach(t => t.classList.toggle('active', t === tab));
-    document.querySelectorAll('#view-dashboard .dash-tab-panel').forEach(p => p.classList.toggle('hidden', p.id !== 'dash-tab-' + tab.dataset.tab));
-  }));
+  document.querySelectorAll('#view-dashboard .dash-tab').forEach(tab => tab.addEventListener('click', () => selectDashTab(tab.dataset.tab)));
+}
+function updateNavCounts() {
+  const open = getAllProjectTasks().filter(t => t.assigneeId === currentUser.uid && !isTaskDone(t));
+  const late = open.filter(t => isOverdue(t.dueDate)).length;
+  $('nav-count-tasks').textContent = open.length || '';
+  $('nav-count-overdue').textContent = late || '';
+  document.querySelector('.dash-tab[data-tab="overdue"]').textContent = late ? `Zaległe ${late}` : 'Zaległe';
 }
 
+function groupByDue(items) {
+  const today = startOfToday(), endOfWeek = addDays(today, 6 - (today.getDay() + 6) % 7);
+  const groups = [
+    { name: 'Zaległe', late: true, items: [] }, { name: 'Dziś', items: [] }, { name: 'Ten tydzień', items: [] },
+    { name: 'Później', items: [] }, { name: 'Bez terminu', items: [] }
+  ];
+  items.forEach(t => {
+    const d = parseDay(t.dueDate);
+    groups[!d ? 4 : d < today ? 0 : daysBetween(today, d) === 0 ? 1 : d <= endOfWeek ? 2 : 3].items.push(t);
+  });
+  return groups.filter(g => g.items.length);
+}
+// „jutro", „piątek", a dalej zwykła data
+function dueLabel(dateStr) {
+  const d = parseDay(dateStr);
+  if (!d) return '';
+  const n = daysBetween(startOfToday(), d);
+  if (n === 0) return 'dziś';
+  if (n === 1) return 'jutro';
+  if (n > 1 && n < 7) return d.toLocaleDateString('pl-PL', { weekday: 'long' });
+  return formatDate(dateStr);
+}
+function projTag(proj) {
+  return proj ? `<span class="proj-tag"><i style="background:${safeColor(proj.color)}"></i><span>${escHtml(proj.name)}</span></span>` : '<span class="proj-tag"></span>';
+}
 function taskFeedItem(t) {
-  const doneTask = isTaskDone(t);
-  const overdue = !doneTask && isOverdue(t.dueDate);
-  const proj = projects[t.projectId];
+  const done = isTaskDone(t);
+  const overdue = !done && isOverdue(t.dueDate);
   const rec = t.recurrence;
   return `
-    <div class="task-feed-item ${overdue ? 'overdue' : ''} ${doneTask ? 'done' : ''}" data-id="${t.id}" data-project="${t.projectId}">
-      <button class="feed-check-btn ${doneTask ? 'checked' : ''}" data-id="${t.id}" data-project="${t.projectId}" title="${doneTask ? 'Przywróć zadanie' : 'Oznacz jako zakończone'}">
-        ${doneTask ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" width="10" height="10"><polyline points="20 6 9 17 4 12"/></svg>` : ''}
+    <div class="task-feed-item ${done ? 'done' : ''}" data-id="${t.id}" data-project="${t.projectId}">
+      <button class="feed-check-btn ${done ? 'checked' : ''}" data-id="${t.id}" title="${done ? 'Przywróć zadanie' : 'Oznacz jako zakończone'}" aria-label="${done ? 'Przywróć zadanie' : 'Oznacz jako zakończone'}">
+        ${done ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" width="11" height="11"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
       </button>
-      <span class="task-feed-title">${escHtml(t.title)}</span>
-      ${rec?.type ? `<span class="task-feed-rec" title="${recurrenceLabel(rec)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="11" height="11"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4"/></svg></span>` : ''}
-      ${proj ? `<span class="task-feed-project">${escHtml(proj.name)}</span>` : ''}
-      ${t.dueDate ? `<span class="task-feed-due ${overdue ? 'overdue' : ''}">${formatDate(t.dueDate)}</span>` : ''}
+      <button class="task-feed-title">${escHtml(t.title)}${rec?.type ? `<svg class="task-feed-rec" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="12" height="12" role="img" aria-label="${escHtml(recurrenceLabel(rec))}"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4"/></svg>` : ''}</button>
+      ${['high', 'critical'].includes(t.priority) && !done ? `<span class="feed-prio">${getPriorityLabel(t.priority)}</span>` : ''}
+      ${projTag(projects[t.projectId])}
+      <span class="task-feed-due ${overdue ? 'overdue' : ''}">${dueLabel(t.dueDate)}</span>
     </div>`;
 }
 
 // ============================================================
-// MINI CALENDAR
+// TASK PANEL: panel po prawej (szeroki ekran) albo okno (węższy)
 // ============================================================
-function renderMiniCalendar() {
-  const title = $('mini-cal-title');
-  const grid = $('mini-calendar');
-  const y = miniCalDate.getFullYear(), m = miniCalDate.getMonth();
-  title.textContent = miniCalDate.toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
+const wideScreen = window.matchMedia('(min-width: 1180px)');
+let autoPickTask = false, pickTimer = null;
+let formBase = null; // zadanie w chwili ostatniego wypełnienia formularza
 
-  const days = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'Sb', 'Nd'];
-  let html = days.map(d => `<div class="mini-cal-day-header">${d}</div>`).join('');
+function isTaskOpen() { return !$('task-modal').classList.contains('hidden'); }
+function dockTaskPanel() {
+  const modal = $('task-modal');
+  modal.classList.toggle('docked', wideScreen.matches);
+  if (wideScreen.matches) $('app').appendChild(modal);
+  else document.body.insertBefore(modal, $('project-modal'));
+}
+function markSelectedTask() {
+  const id = isTaskOpen() ? currentTaskId : null;
+  document.querySelectorAll('.task-feed-item, .list-row, .task-card').forEach(el => el.classList.toggle('selected', el.dataset.id === id));
+}
+// Po wejściu w „Moje zadania" pokaż od razu pierwsze zadanie
+function pickFirstTask() {
+  clearTimeout(pickTimer);
+  if (!autoPickTask || !wideScreen.matches) return;
+  pickTimer = setTimeout(() => {
+    if (!autoPickTask || isTaskOpen() || $('view-dashboard').classList.contains('hidden') || document.querySelector('.modal:not(.hidden)')) return;
+    const first = document.querySelector('#view-dashboard .dash-tab-panel:not(.hidden) .task-feed-item');
+    if (first) openTaskModal(first.dataset.id, first.dataset.project);
+  }, 250);
+}
+function fitTaskTitle() {
+  const el = $('task-title-input');
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 'px';
+}
+function updateFinishBtn() {
+  const done = $('task-state-select').value === 'done';
+  $('task-finish-btn').textContent = done ? 'Przywróć' : 'Zakończ';
+  $('task-finish-btn').classList.toggle('is-done', done);
+}
 
-  const first = new Date(y, m, 1);
-  let startDay = first.getDay() - 1; if (startDay < 0) startDay = 6;
-  const daysInMonth = new Date(y, m + 1, 0).getDate();
-  const today = new Date().toDateString();
-
-  // Task dates - tylko zadania bieżącego użytkownika
-  const allMyTasks = getAllMyTasks();
-  const taskDates = new Set(allMyTasks.filter(t => t.dueDate && !isTaskDone(t)).map(t => t.dueDate));
-
-  for (let i = 0; i < startDay; i++) {
-    html += `<div class="mini-cal-day other-month"></div>`;
-  }
-  for (let d = 1; d <= daysInMonth; d++) {
-    const date = new Date(y, m, d);
-    const isToday = date.toDateString() === today;
-    const hasTasks = taskDates.has(toDay(date));
-    html += `<button class="mini-cal-day ${isToday ? 'today' : ''} ${hasTasks ? 'has-tasks' : ''}" title="${hasTasks ? 'Są zadania. Pokaż w kalendarzu' : 'Pokaż w kalendarzu'}">${d}</button>`;
-  }
-
-  grid.innerHTML = html;
-  grid.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
-    fullCalDate = new Date(y, m, 1);
-    navigateTo('calendar');
-  }));
+// Zadanie zmieniło się w bazie (np. odhaczone na liście), a panel jest otwarty.
+// Pola, których nie ruszano, dostają nową wartość. Wpisywany tekst zostaje.
+function syncOpenTask() {
+  if (!isTaskOpen() || !formBase) return;
+  const task = getTaskById(currentTaskId);
+  if (!task) { clearTimeout(autoSaveTimeout); autoSaveTimeout = null; currentTaskId = null; closeModal('task-modal'); return; }
+  if (task === formBase) return;
+  const proj = projects[task.projectId], old = formBase;
+  const colOf = t => proj?.columns?.some(c => c.id === t.columnId) ? t.columnId : '';
+  const put = (id, get, label) => {
+    const el = $(id);
+    if (el.value !== get(old)) return;
+    el.value = get(task);
+    if (el.value !== get(task) && label) { el.add(new Option(label, get(task))); el.value = get(task); }
+  };
+  put('task-title-input', t => t.title || '');
+  put('task-desc', t => t.desc || '');
+  put('task-priority-select', t => t.priority || 'medium');
+  put('task-start-date', t => t.startDate || '');
+  put('task-due-date', t => t.dueDate || '');
+  put('task-state-select', t => isTaskDone(t) ? 'done' : 'open');
+  put('task-status-select', colOf, proj?.columns?.find(c => c.id === task.columnId)?.name);
+  put('task-assignee-select', t => t.assigneeId || '', task.assigneeName);
+  if (sameRecurrence(readRecurrence('task', null), old.recurrence)) populateRecurrenceFields(task.recurrence || null);
+  const key = list => JSON.stringify((list || []).map(i => [i.text || '', !!i.done]));
+  if (key(getCurrentChecklist()) === key(old.checklist) && key(old.checklist) !== key(task.checklist)) renderChecklist(task.checklist || []);
+  if (task.attachments !== old.attachments) renderAttachments(task.attachments || []);
+  if ((task.comments || []).length !== (old.comments || []).length) renderComments(task.comments || [], proj?.members || []);
+  renderHistory(task.history || []);
+  formBase = task;
+  fitTaskTitle();
+  updateFinishBtn();
 }
 
 // ============================================================
@@ -1545,6 +1930,7 @@ function renderKanban(projectId) {
       </div>`;
   }).join('');
   board.scrollLeft = scrollLeft;
+  markSelectedTask();
 
   // Event listeners
   board.querySelectorAll('.task-card').forEach(card => {
@@ -1633,7 +2019,7 @@ function taskCard(t) {
 function openAddTaskConfirmModal(colId = null) {
   quickAddColId = colId;
   const input = $('add-task-confirm-title');
-  if (input) input.value = '';
+  modalQuick.reset();
   openModal('add-task-confirm-modal');
   setTimeout(() => input?.focus(), 80);
 }
@@ -1686,6 +2072,7 @@ async function openTaskModal(taskId, projectId) {
   // Fill fields
   $('task-title-input').value = task.title || '';
   $('task-id-badge').textContent = `#${taskId.slice(0, 6)}`;
+  $('task-project-dot').style.background = safeColor(proj?.color);
   $('task-desc').value = task.desc || '';
   $('task-project-name').textContent = proj?.name || '—';
   $('task-priority-select').value = task.priority || 'medium';
@@ -1736,7 +2123,13 @@ async function openTaskModal(taskId, projectId) {
   commentPendingImages = [];
   renderCommentImagePreviews();
 
+  formBase = task;
+  autoPickTask = false;
+  updateFinishBtn();
   openModal('task-modal');
+  document.querySelector('.task-modal-panel').scrollTop = 0;
+  fitTaskTitle();
+  markSelectedTask();
 }
 
 function renderChecklist(items) {
@@ -1885,7 +2278,7 @@ function setAutosaveIndicator(text, color) {
 function getTaskFormChanges(task) {
   const proj = projects[task.projectId];
   const changes = {}, log = [];
-  const title = $('task-title-input').value.trim();
+  const title = $('task-title-input').value.replace(/\s+/g, ' ').trim();
   if (title && title !== task.title) { changes.title = title; log.push(`Zmieniono tytuł z "${task.title}" na "${title}"`); }
 
   const desc = $('task-desc').value;
@@ -2387,7 +2780,7 @@ function renderProjectList(projectId) {
 
   const settingsBtnHtml = `<button class="list-col-settings-btn" id="list-col-settings-btn" title="Dostosuj kolumny"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>`;
 
-  const minWidth = listCols.reduce((sum, c) => sum + (c.flex ? 220 : c.width), 36);
+  const minWidth = listCols.reduce((sum, c) => sum + (c.flex ? 180 : c.width), 36);
   container.innerHTML = `
     <div class="list-table-wrap" id="list-table-wrap">
       <table class="list-table" id="list-table" style="min-width:${minWidth}px">
@@ -2405,6 +2798,7 @@ function renderProjectList(projectId) {
 
   // ---- Event bindings ----
   bindListTableInteractions(container, projectId, listCols);
+  markSelectedTask();
 
   // Przywróć scroll
   const newScrollWrap = container.querySelector('.list-table-wrap');
@@ -3231,6 +3625,7 @@ function renderGantt(projectId, scroll = true) {
 // STATISTICS
 // ============================================================
 function renderStatistics() {
+  renderYearStrip();
   const projFilter = $('stats-filter-project').value;
   const periodFilter = $('stats-filter-period').value;
   const sortBy = $('stats-sort').value;
@@ -4175,14 +4570,18 @@ function setupEventListeners() {
 
   // Navigation
   document.querySelectorAll('.nav-item').forEach(item => {
-    item.addEventListener('click', e => { e.preventDefault(); navigateTo(item.dataset.view); });
+    item.addEventListener('click', e => {
+      e.preventDefault();
+      if (item.dataset.view === 'dashboard') selectDashTab(item.dataset.tab || 'all');
+      navigateTo(item.dataset.view);
+    });
   });
 
   // Dashboard
   initDashboardTabs();
+  setupQuickAdd();
+  setupGlobalSearch();
   $('inbox-mark-all-read-btn').addEventListener('click', markAllInboxRead);
-  $('mini-prev').addEventListener('click', () => { shiftMonth(miniCalDate, -1); renderMiniCalendar(); });
-  $('mini-next').addEventListener('click', () => { shiftMonth(miniCalDate, 1); renderMiniCalendar(); });
 
   // Calendar
   $('cal-prev').addEventListener('click', () => { shiftMonth(fullCalDate, -1); renderFullCalendar(); });
@@ -4190,7 +4589,6 @@ function setupEventListeners() {
 
   // Projects
   $('create-project-btn').addEventListener('click', openCreateProjectModal);
-  $('dash-new-project-btn')?.addEventListener('click', openCreateProjectModal);
   $('new-project-btn').addEventListener('click', openCreateProjectModal);
   $('show-archived-btn').addEventListener('click', toggleArchivedView);
 
@@ -4280,7 +4678,17 @@ function setupEventListeners() {
 
   // Task modal
   // Autosave: pola tekstowe z debounce 1.2s
-  $('task-title-input')?.addEventListener('input', scheduleAutoSave);
+  $('task-title-input').addEventListener('input', () => { fitTaskTitle(); scheduleAutoSave(); });
+  $('task-title-input').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+  $('task-finish-btn').addEventListener('click', async () => {
+    const select = $('task-state-select');
+    select.value = select.value === 'done' ? 'open' : 'done';
+    updateFinishBtn();
+    await autoSaveTask();
+    updateFinishBtn();
+  });
+  dockTaskPanel();
+  wideScreen.addEventListener('change', dockTaskPanel);
   $('task-desc')?.addEventListener('input', scheduleAutoSave);
   ['task-priority-select','task-status-select','task-state-select','task-assignee-select','task-start-date','task-due-date',
    'task-recurrence-type','rec-day-of-week','rec-day-of-month','rec-week-occurrence','rec-weekday-monthly-day','rec-interval-days'].forEach(id => {
@@ -4370,15 +4778,15 @@ function setupEventListeners() {
   });
   $('add-task-confirm-cancel')?.addEventListener('click', () => closeModal('add-task-confirm-modal'));
   $('add-task-confirm-ok')?.addEventListener('click', async () => {
-    const titleInput = $('add-task-confirm-title');
-    const title = titleInput?.value.trim() || 'Nowe zadanie';
+    const parsed = modalQuick.read();
+    const title = parsed.title || 'Nowe zadanie';
     closeModal('add-task-confirm-modal');
     const proj = projects[currentProjectId];
     const cols = [...(proj?.columns || [])].sort((a, b) => a.order - b.order);
     const colId = cols.find(c => c.id === quickAddColId)?.id || cols[0]?.id;
     if (!colId) { showToast('Dodaj najpierw sekcję', 'error'); return; }
     try {
-      const newId = await createTask(currentProjectId, colId, title);
+      const newId = await createTask(currentProjectId, colId, title, quickExtra(parsed));
       let attempts = 0;
       const tryOpen = async () => {
         if (getTaskById(newId)) { await openTaskModal(newId, currentProjectId); }
@@ -4594,7 +5002,9 @@ function setupEventListeners() {
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     if (!$('file-preview-modal').classList.contains('hidden')) { closeFilePreview(); return; }
-    const open = [...document.querySelectorAll('.modal:not(.hidden)')];
+    // panel zadania po prawej zamykamy dopiero, gdy nie ma nic nad nim
+    const all = [...document.querySelectorAll('.modal:not(.hidden)')];
+    const open = all.length > 1 ? all.filter(m => !m.classList.contains('docked')) : all;
     const top = open.find(m => m.id === 'confirm-modal') || open.pop();
     if (top) closeModal(top.id);
   });
@@ -5383,7 +5793,6 @@ async function initApp() {
       subscribeToPersonalTasks();
       subscribeToNotes();
       subscribeToInbox();
-      startClock();
       navigateTo('dashboard');
       await Promise.all([loadCollapsedSections(), loadListColumnConfig()]);
       queueRefresh();

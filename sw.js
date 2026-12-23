@@ -1,7 +1,7 @@
 // MW Project: Service Worker
 // Zasada: najpierw internet, a kopia z pamięci telefonu tylko bez połączenia.
 // Dzięki temu po wgraniu nowych plików każdy od razu widzi nową wersję.
-const CACHE_NAME = 'mw-project-2027-1';
+const CACHE_NAME = 'mw-project-2027-3';
 const STATIC_ASSETS = ['./', './index.html', './styles.css', './app.js', './firebase.js', './manifest.json'];
 
 self.addEventListener('install', (event) => {
